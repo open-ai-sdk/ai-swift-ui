@@ -61,34 +61,31 @@ public extension UIMessage {
         }
     }
 
-    /// All image parts in order.
+    /// All image file parts in order (v7: images are `.file` parts with an image media type).
     var images: [FilePart] {
         parts.compactMap {
-            if case .image(let p) = $0 { return p }
+            if case .file(let p) = $0, p.isImage { return p }
             return nil
         }
     }
 
-    /// Whether this message contains any image parts.
+    /// Whether this message contains any image file parts.
     var hasImages: Bool {
         parts.contains {
-            if case .image = $0 { return true }
+            if case .file(let p) = $0, p.isImage { return true }
             return false
         }
     }
 
-    /// All file and image parts combined, in order.
+    /// All file parts in order (v7 single file shape; includes images).
     var allFiles: [FilePart] {
         parts.compactMap {
-            switch $0 {
-            case .file(let p): return p
-            case .image(let p): return p
-            default: return nil
-            }
+            if case .file(let p) = $0 { return p }
+            return nil
         }
     }
 
-    /// The first image part, if any.
+    /// The first image file part, if any.
     var firstImage: FilePart? {
         images.first
     }
@@ -197,9 +194,12 @@ public extension UIMessage {
         return results.isEmpty ? nil : results
     }
 
-    /// Usage token counts if a `data-usage` chunk was received.
-    var usageTokens: UsageTokens? {
-        dataParts.compactMap(\.usageTokens).first
+    /// Token usage from the `finish` chunk's message metadata (v7 primary path:
+    /// usage arrives on `messageMetadata["usage"]`, not as a `data-usage` chunk).
+    var usage: Usage? {
+        guard let meta = metadata, let usageValue = meta["usage"] else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: usageValue.rawValue) else { return nil }
+        return try? JSONDecoder().decode(Usage.self, from: data)
     }
 
     /// Suggested follow-up questions if a `data-suggested-questions` chunk was received.

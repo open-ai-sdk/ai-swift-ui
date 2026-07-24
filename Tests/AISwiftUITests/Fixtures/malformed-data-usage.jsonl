@@ -1,0 +1,5 @@
+data: {"type":"start","messageId":"msg-bad"}
+data: {"type":"start-step"}
+data: {"type":"data-usage","data":{"promptTokens":10,"completionTokens":5}}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

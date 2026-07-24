@@ -8,6 +8,8 @@ public struct SourceDocumentPart: Codable, Sendable, Equatable {
     public var content: String?
     /// Original filename of the document.
     public var filename: String?
+    /// Provider-specific source metadata.
+    public var providerMetadata: JSONValue?
 
     public init(
         id: String? = nil,
@@ -15,7 +17,8 @@ public struct SourceDocumentPart: Codable, Sendable, Equatable {
         mediaType: String? = nil,
         url: String? = nil,
         content: String? = nil,
-        filename: String? = nil
+        filename: String? = nil,
+        providerMetadata: JSONValue? = nil
     ) {
         self.id = id
         self.title = title
@@ -23,5 +26,6 @@ public struct SourceDocumentPart: Codable, Sendable, Equatable {
         self.url = url
         self.content = content
         self.filename = filename
+        self.providerMetadata = providerMetadata
     }
 }

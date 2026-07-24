@@ -8,8 +8,8 @@ private func makeToolChunks(msgId: String, toolCallId: String, toolName: String)
     [
         .start(messageId: msgId),
         .startStep,
-        .toolInputStart(toolCallId: toolCallId, toolName: toolName),
-        .toolInputAvailable(toolCallId: toolCallId, toolName: toolName, input: .object(["q": .string("test")])),
+        .toolInputStart(toolCallId: toolCallId, toolName: toolName, extras: .empty),
+        .toolInputAvailable(toolCallId: toolCallId, toolName: toolName, input: .object(["q": .string("test")]), extras: .empty),
         .finishStep,
         .finish(),
     ]
@@ -32,13 +32,13 @@ private func makeTextChunks(msgId: String, text: String) -> [UIMessageChunk] {
 @MainActor
 struct ToolResultLoopTests {
 
-    @Test func addToolResultSetsOutputAvailable() async throws {
+    @Test func addToolOutputSetsOutputAvailable() async throws {
         let toolCallId = "tc-1"
         let transport = MockChatTransport(chunks: makeToolChunks(msgId: "msg-1", toolCallId: toolCallId, toolName: "search"))
         let session = ChatSession(id: "s1", transport: transport)
         await session.send(.user(text: "query"))
 
-        await session.addToolResult(toolCallId: toolCallId, output: .string("result-value"))
+        await session.addToolOutput(toolCallId: toolCallId, output: .string("result-value"))
 
         let invocations = session.messages.flatMap { $0.toolInvocations }
         let part = invocations.first { $0.toolCallId == toolCallId }
@@ -46,26 +46,26 @@ struct ToolResultLoopTests {
         #expect(part?.output == .string("result-value"))
     }
 
-    @Test func addToolResultWithErrorTextSetsOutputError() async throws {
+    @Test func addToolOutputWithErrorTextSetsOutputError() async throws {
         let toolCallId = "tc-2"
         let transport = MockChatTransport(chunks: makeToolChunks(msgId: "msg-2", toolCallId: toolCallId, toolName: "fetch"))
         let session = ChatSession(id: "s2", transport: transport)
         await session.send(.user(text: "fetch something"))
 
-        await session.addToolResult(toolCallId: toolCallId, output: .string("err-payload"), errorText: "Something went wrong")
+        await session.addToolOutput(toolCallId: toolCallId, output: .string("err-payload"), errorText: "Something went wrong")
 
         let invocations = session.messages.flatMap { $0.toolInvocations }
         let part = invocations.first { $0.toolCallId == toolCallId }
         #expect(part?.state == .outputError)
     }
 
-    @Test func addToolResultWithoutErrorTextSetsOutputAvailable() async throws {
+    @Test func addToolOutputWithoutErrorTextSetsOutputAvailable() async throws {
         let toolCallId = "tc-3"
         let transport = MockChatTransport(chunks: makeToolChunks(msgId: "msg-3", toolCallId: toolCallId, toolName: "calc"))
         let session = ChatSession(id: "s3", transport: transport)
         await session.send(.user(text: "calculate"))
 
-        await session.addToolResult(toolCallId: toolCallId, output: .int(42))
+        await session.addToolOutput(toolCallId: toolCallId, output: .int(42))
 
         let invocations = session.messages.flatMap { $0.toolInvocations }
         let part = invocations.first { $0.toolCallId == toolCallId }
@@ -91,7 +91,7 @@ struct ToolResultLoopTests {
         #expect(callbackFired)
     }
 
-    @Test func nonNilOnToolCallAutoCallsAddToolResult() async throws {
+    @Test func nonNilOnToolCallAutoCallsAddToolOutput() async throws {
         let toolCallId = "tc-5"
         let chunks = makeToolChunks(msgId: "msg-5", toolCallId: toolCallId, toolName: "compute")
         let transport = MockChatTransport(chunks: chunks)
@@ -109,8 +109,8 @@ struct ToolResultLoopTests {
 
         #expect(callCount == 1)
 
-        // Now manually call addToolResult and verify state changes
-        await session.addToolResult(toolCallId: toolCallId, output: .string("computed-output"))
+        // Now manually call addToolOutput and verify state changes
+        await session.addToolOutput(toolCallId: toolCallId, output: .string("computed-output"))
 
         let invocations = session.messages.flatMap { $0.toolInvocations }
         let part = invocations.first { $0.toolCallId == toolCallId }
@@ -131,7 +131,7 @@ struct ToolResultLoopTests {
         }
 
         await session.send(.user(text: "start"))
-        await session.addToolResult(toolCallId: toolCallId, output: .string("result"))
+        await session.addToolOutput(toolCallId: toolCallId, output: .string("result"))
 
         #expect(session.status == .ready)
         // After auto-resubmit, there should be additional messages

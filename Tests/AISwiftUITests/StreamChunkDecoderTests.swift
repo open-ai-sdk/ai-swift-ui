@@ -53,7 +53,7 @@ struct StreamChunkDecoderTests {
     @Test func decodesToolInputAvailable() throws {
         let json = #"data: {"type":"tool-input-available","toolCallId":"tc1","toolName":"search","input":{"q":"go"}}"#
         let chunk = try decoder.decode(json)
-        guard case .toolInputAvailable(let tcId, let name, let input) = chunk else {
+        guard case .toolInputAvailable(let tcId, let name, let input, _) = chunk else {
             Issue.record("Expected toolInputAvailable"); return
         }
         #expect(tcId == "tc1")
@@ -68,7 +68,7 @@ struct StreamChunkDecoderTests {
     @Test func decodesToolOutputAvailable() throws {
         let json = #"data: {"type":"tool-output-available","toolCallId":"tc1","output":{"results":[]}}"#
         let chunk = try decoder.decode(json)
-        guard case .toolOutputAvailable(let tcId, _) = chunk else {
+        guard case .toolOutputAvailable(let tcId, _, _) = chunk else {
             Issue.record("Expected toolOutputAvailable"); return
         }
         #expect(tcId == "tc1")
@@ -77,7 +77,7 @@ struct StreamChunkDecoderTests {
     @Test func decodesToolOutputAvailableWithStringOutput() throws {
         let json = #"data: {"type":"tool-output-available","toolCallId":"tc1","output":"plain result"}"#
         let chunk = try decoder.decode(json)
-        guard case .toolOutputAvailable(let tcId, let output) = chunk else {
+        guard case .toolOutputAvailable(let tcId, let output, _) = chunk else {
             Issue.record("Expected toolOutputAvailable"); return
         }
         #expect(tcId == "tc1")
@@ -144,7 +144,7 @@ struct StreamChunkDecoderTests {
         let json = "data: " +
             #"{"type":"tool-input-error","toolCallId":"tc1","toolName":"search","input":{"q":"go"},"errorText":"invalid args"}"#
         let chunk = try decoder.decode(json)
-        guard case .toolInputError(let tcId, let toolName, let input, let errorText) = chunk else {
+        guard case .toolInputError(let tcId, let toolName, let input, let errorText, _) = chunk else {
             Issue.record("Expected .toolInputError"); return
         }
         #expect(tcId == "tc1")
@@ -160,7 +160,7 @@ struct StreamChunkDecoderTests {
     @Test func decodesToolOutputError() throws {
         let json = #"data: {"type":"tool-output-error","toolCallId":"tc2","errorText":"execution failed"}"#
         let chunk = try decoder.decode(json)
-        guard case .toolOutputError(let tcId, let errorText) = chunk else {
+        guard case .toolOutputError(let tcId, let errorText, _) = chunk else {
             Issue.record("Expected .toolOutputError"); return
         }
         #expect(tcId == "tc2")
@@ -202,8 +202,9 @@ struct StreamChunkDecoderTests {
         #expect(reducer.isFinished)
         #expect(reducer.error == nil)
         #expect(reducer.message.primaryText == "Hello! How can I help you today?")
-        #expect(reducer.message.parts.count == 1)
-        if case .text(let p) = reducer.message.parts[0] {
+        // v7: start-step emits a step-start boundary part before the text part.
+        #expect(reducer.message.parts.count == 2)
+        if case .text(let p) = reducer.message.parts[1] {
             #expect(p.text == "Hello! How can I help you today?")
         } else {
             Issue.record("Expected text part")
@@ -219,17 +220,17 @@ struct StreamChunkDecoderTests {
         #expect(reducer.error == nil)
 
         let parts = reducer.message.parts
-        // Should have reasoning part then text part
-        #expect(parts.count == 2)
-        if case .reasoning(let r) = parts[0] {
+        // step-start boundary, then reasoning, then text
+        #expect(parts.count == 3)
+        if case .reasoning(let r) = parts[1] {
             #expect(r.reasoning.contains("think"))
         } else {
-            Issue.record("Expected reasoning part at index 0")
+            Issue.record("Expected reasoning part at index 1")
         }
-        if case .text(let t) = parts[1] {
+        if case .text(let t) = parts[2] {
             #expect(t.text == "Here is my answer.")
         } else {
-            Issue.record("Expected text part at index 1")
+            Issue.record("Expected text part at index 2")
         }
     }
 

@@ -45,18 +45,23 @@ public final class ChatSession: Identifiable {
     public var onError: ((any Error) -> Void)?
 
     /// Called for each `data-*` chunk received.
-    public var onDataPart: ((String, Any) -> Void)?
+    public var onData: ((String, Any) -> Void)?
 
     /// Called when a tool part transitions to `.inputAvailable`.
     /// Return a `JSONValue` to auto-record the result; return `nil` to handle manually.
     public var onToolCall: ((ToolInvocationPart) async -> JSONValue?)?
 
-    /// When set, evaluated after each `addToolResult`.
+    /// When set, evaluated after each `addToolOutput`.
     /// If it returns `true` and status is `.ready`, the session auto-resubmits.
     public var sendAutomaticallyWhen: (([UIMessage]) async -> Bool)?
 
     /// Word-level smoothing delay. Set to enable smooth stream rendering.
     public var smoothStreamDelay: Duration?
+
+    /// Runtime validators for `data-{name}` chunks, keyed by the FULL chunk type
+    /// (e.g. `"data-usage"`). A registered chunk whose payload fails validation halts
+    /// the stream with a `DataPartValidationError` (v7 parity). No entry ⇒ permissive.
+    public var dataPartSchemas: [String: DataPartValidator] = [:]
 
     // MARK: - Attachments
 
@@ -70,6 +75,10 @@ public final class ChatSession: Identifiable {
 
     let transport: any ChatTransport
     private var streamTask: Task<Void, Never>?
+    // Fire-and-forget tool-execution tasks spawned from applyChunk. Tracked so that
+    // stop() can cancel them — otherwise a tool Task outlives a cancelled stream and
+    // can call addToolOutput / trip autoResubmit after the user stopped.
+    private var spawnedToolTasks: Set<Task<Void, Never>> = []
 
     /// Current tool-call iteration depth; reset to 0 on each `send`/`regenerate`.
     var toolIterationCount: Int = 0
@@ -95,6 +104,8 @@ public final class ChatSession: Identifiable {
         error = nil
         status = .submitted
         toolIterationCount = 0
+        // A new submission clears any prior abort/stop so autoResubmit can run again.
+        isAborted = false
 
         var outgoing = message
         if !pendingAttachments.isEmpty, let uploader = attachmentUploader {
@@ -129,6 +140,14 @@ public final class ChatSession: Identifiable {
     public func stop() {
         streamTask?.cancel()
         streamTask = nil
+        // Cancel any in-flight tool-execution Tasks so they cannot resubmit a
+        // cancelled stream after stop returns.
+        for task in spawnedToolTasks { task.cancel() }
+        spawnedToolTasks.removeAll()
+        // Mark aborted so autoResubmitIfNeeded (gated on !isAborted) refuses to
+        // resubmit a stream the user cancelled. Cancellation is cooperative and the
+        // spawned tool Task may still complete after stop(); isAborted is the hard gate.
+        isAborted = true
         if status == .streaming || status == .submitted {
             status = .ready
         }
@@ -138,6 +157,10 @@ public final class ChatSession: Identifiable {
     public func regenerate(options: ChatRequestOptions? = nil) async {
         guard status == .ready || status == .error else { return }
 
+        // Capture the assistant message being regenerated so the server knows which
+        // message slot this regenerate targets (v7 wire `messageId`).
+        let regenerateTargetId = messages.last(where: { $0.role == .assistant })?.id
+
         while let last = messages.last, last.role == .assistant {
             messages.removeLast()
         }
@@ -146,10 +169,20 @@ public final class ChatSession: Identifiable {
         error = nil
         status = .submitted
         toolIterationCount = 0
+        isAborted = false
 
         let assistantId = UUID().uuidString
         messages.append(UIMessage(id: assistantId, role: .assistant, parts: []))
-        await streamAssistant(assistantId: assistantId, options: options, toolIteration: 0)
+        await streamAssistant(
+            assistantId: assistantId, options: options, toolIteration: 0,
+            trigger: .regenerateMessage, messageId: regenerateTargetId
+        )
+    }
+
+    /// Clears any prior abort/stop so a new legitimate stream may autoResubmit again.
+    /// Used by entry points declared outside this file (the `isAborted` setter is file-private).
+    func clearAbortedState() {
+        isAborted = false
     }
 
     /// Clear the current error and reset status to `.ready`.
@@ -160,12 +193,21 @@ public final class ChatSession: Identifiable {
 
     // MARK: - Internal streaming
 
-    func streamAssistant(assistantId: String, options: ChatRequestOptions?, toolIteration: Int) async {
+    func streamAssistant(
+        assistantId: String,
+        options: ChatRequestOptions?,
+        toolIteration: Int,
+        trigger: ChatTrigger = .submitMessage,
+        messageId: String? = nil
+    ) async {
         toolIterationCount = toolIteration
         // Send history WITHOUT the trailing empty assistant placeholder (matches AI SDK Node behavior).
         // The placeholder remains in self.messages for optimistic UI rendering.
         let outgoingMessages = Array(messages.dropLast())
-        let request = TransportSendRequest(id: id, messages: outgoingMessages, options: options)
+        let request = TransportSendRequest(
+            id: id, messages: outgoingMessages, options: options,
+            trigger: trigger, messageId: messageId
+        )
         // Cache the assistant message index to avoid O(n) scan per chunk
         var context = ChunkApplyContext(
             reducer: UIMessageStreamReducer(messageId: assistantId),
@@ -188,7 +230,15 @@ public final class ChatSession: Identifiable {
                 }
                 for try await chunk in stream {
                     if Task.isCancelled { break }
-                    await MainActor.run { self.applyChunk(chunk, context: &context) }
+                    do {
+                        try await MainActor.run { try self.applyChunk(chunk, context: &context) }
+                    } catch {
+                        // Schema-validation failure (or any apply error): halt the stream.
+                        await MainActor.run {
+                            self.handleStreamError(error, assistantId: context.currentAssistantId)
+                        }
+                        return
+                    }
                 }
                 await MainActor.run {
                     if !Task.isCancelled {
@@ -217,7 +267,18 @@ public final class ChatSession: Identifiable {
         let options: ChatRequestOptions?
     }
 
-    private func applyChunk(_ chunk: UIMessageChunk, context: inout ChunkApplyContext) {
+    private func applyChunk(_ chunk: UIMessageChunk, context: inout ChunkApplyContext) throws {
+        // Schema-validation gate (v7 `processUIMessageStream`): runs BEFORE the
+        // reducer and BEFORE onData so an invalid payload never reaches app code.
+        // A registered type with a failing payload hard-throws and halts the stream.
+        if case .data(let name, let payload, _, _) = chunk {
+            let fullType = "data-\(name)"
+            if let validator = dataPartSchemas[fullType],
+               let validationError = validator(payload) {
+                throw validationError
+            }
+        }
+
         if case .start(let serverId, _) = chunk {
             if context.assistantIdx < messages.count,
                messages[context.assistantIdx].id == context.currentAssistantId {
@@ -249,7 +310,7 @@ public final class ChatSession: Identifiable {
         }
 
         if case .data(let name, let payload, _, _) = chunk {
-            onDataPart?(name, payload.rawValue)
+            onData?(name, payload.rawValue)
         }
         if case .abort(let reason) = chunk {
             isAborted = true
@@ -262,13 +323,29 @@ public final class ChatSession: Identifiable {
         let newlyReady = context.reducer.message.toolInvocations.filter {
             $0.state == .inputAvailable && !prev.contains($0.toolCallId)
         }
-        guard !newlyReady.isEmpty else { return }
+        // Provider-executed tools ran server-side; the client must NOT execute them
+        // via onToolCall (trust boundary: providerExecuted is server-asserted).
+        let clientExecutable = newlyReady.filter { !$0.providerExecuted }
+        guard !clientExecutable.isEmpty else { return }
         let options = context.options
-        Task {
-            for tip in newlyReady {
-                if let result = await self.onToolCall?(tip) {
-                    await self.addToolResult(toolCallId: tip.toolCallId, output: result, options: options)
-                }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.runToolCalls(clientExecutable, options: options)
+        }
+        // Track so stop() can cancel in-flight tool work; completed tasks are
+        // cancelled harmlessly and cleared on the next stop()/stream.
+        spawnedToolTasks.insert(task)
+    }
+
+    /// Executes a batch of newly-ready tool calls via `onToolCall` and records outputs.
+    private func runToolCalls(_ tools: [ToolInvocationPart], options: ChatRequestOptions?) async {
+        // Defence-in-depth: if stop() cancelled this Task, drop it before executing
+        // tools / recording outputs. (autoResubmitIfNeeded also gates on !isAborted.)
+        guard !Task.isCancelled else { return }
+        for tip in tools {
+            if Task.isCancelled { break }
+            if let result = await onToolCall?(tip) {
+                await addToolOutput(toolCallId: tip.toolCallId, output: result, options: options)
             }
         }
     }

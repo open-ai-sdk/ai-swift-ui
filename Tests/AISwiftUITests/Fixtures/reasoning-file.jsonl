@@ -1,0 +1,5 @@
+data: {"type":"start","messageId":"msg-rf"}
+data: {"type":"start-step"}
+data: {"type":"reasoning-file","url":"https://files.example.com/thought.bin","mediaType":"application/octet-stream"}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

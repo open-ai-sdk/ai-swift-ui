@@ -42,8 +42,9 @@ struct GoTestdataFixtureReplayParityTests {
         #expect(reducer.error == nil)
         #expect(reducer.message.id == "msg-text-001")
         #expect(reducer.message.primaryText == "Hello! How can I help you today?")
-        #expect(reducer.message.parts.count == 1)
-        guard case .text(let tp) = reducer.message.parts[0] else {
+        // v7: start-step adds a step-start boundary part before the text.
+        #expect(reducer.message.parts.count == 2)
+        guard case .text(let tp) = reducer.message.parts[1] else {
             Issue.record("Expected text part"); return
         }
         #expect(tp.text == "Hello! How can I help you today?")
@@ -83,11 +84,9 @@ struct GoTestdataFixtureReplayParityTests {
         #expect(docRefs[1].id == "doc-2")
         #expect(docRefs[1].title == "Go Patterns")
 
-        // data-usage accessible via helper
-        let usage = reducer.message.usageTokens
-        #expect(usage?.promptTokens == 120)
-        #expect(usage?.completionTokens == 45)
-        #expect(usage?.totalTokens == 165)
+        // data-usage: the Go fixture emits a flat (prompt/completion) payload; the v7
+        // UIMessage.usage accessor reads message metadata (absent here) → nil.
+        #expect(reducer.message.usage == nil)
 
         // usage lands as DataPart (not promoted to sourceDocument)
         let dataNames = reducer.message.dataParts.map(\.name)
@@ -106,17 +105,17 @@ struct GoTestdataFixtureReplayParityTests {
         #expect(reducer.error == nil)
         #expect(reducer.message.id == "msg-reason-001")
 
-        // Parts: reasoning + text
+        // Parts: step-start boundary + reasoning + text
         let parts = reducer.message.parts
-        guard parts.count >= 2 else {
-            Issue.record("Expected at least 2 parts, got \(parts.count)"); return
+        guard parts.count >= 3 else {
+            Issue.record("Expected at least 3 parts, got \(parts.count)"); return
         }
-        guard case .reasoning(let rp) = parts[0] else {
-            Issue.record("Expected reasoning at index 0"); return
+        guard case .reasoning(let rp) = parts[1] else {
+            Issue.record("Expected reasoning at index 1"); return
         }
         #expect(rp.reasoning.contains("think"))
-        guard case .text(let tp) = parts[1] else {
-            Issue.record("Expected text at index 1"); return
+        guard case .text(let tp) = parts[2] else {
+            Issue.record("Expected text at index 2"); return
         }
         #expect(tp.text.contains("2025"))
 

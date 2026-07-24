@@ -1,0 +1,9 @@
+data: {"type":"start","messageId":"msg-ti"}
+data: {"type":"start-step"}
+data: {"type":"tool-input-start","toolCallId":"tc1","toolName":"search"}
+data: {"type":"tool-input-delta","toolCallId":"tc1","inputTextDelta":"{\"q\":\""}
+data: {"type":"tool-input-delta","toolCallId":"tc1","inputTextDelta":"hello"}
+data: {"type":"tool-input-delta","toolCallId":"tc1","inputTextDelta":"\"}"}
+data: {"type":"tool-input-available","toolCallId":"tc1","toolName":"search","input":{"q":"hello"}}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

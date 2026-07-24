@@ -1,0 +1,5 @@
+data: {"type":"start","messageId":"msg-custom"}
+data: {"type":"start-step"}
+data: {"type":"custom","kind":"google.grounding","providerMetadata":{"sourceCount":3}}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

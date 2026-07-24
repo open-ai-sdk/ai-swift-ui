@@ -1,0 +1,12 @@
+data: {"type":"start","messageId":"msg-multi"}
+data: {"type":"start-step"}
+data: {"type":"text-start","id":"t1"}
+data: {"type":"text-delta","id":"t1","delta":"Step 1. "}
+data: {"type":"text-end","id":"t1"}
+data: {"type":"finish-step"}
+data: {"type":"start-step"}
+data: {"type":"text-start","id":"t2"}
+data: {"type":"text-delta","id":"t2","delta":"Step 2."}
+data: {"type":"text-end","id":"t2"}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

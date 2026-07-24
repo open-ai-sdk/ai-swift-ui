@@ -70,6 +70,78 @@ struct ModelCodableTests {
         #expect(decoded == part)
     }
 
+    // MARK: - v7 tool state machine + fields (phase 02)
+
+    @Test(
+        "Tool part round-trips in every v7 state",
+        arguments: [
+            ToolState.inputStreaming,
+            .inputAvailable,
+            .approvalRequested,
+            .approvalResponded,
+            .outputAvailable,
+            .outputError,
+            .outputDenied,
+        ]
+    )
+    func toolInvocationPartRoundTripsAllStates(_ state: ToolState) throws {
+        let part = ToolInvocationPart(
+            toolCallId: "tc-state", toolName: "tool", state: state, input: .object(["q": .int(1)])
+        )
+        let decoded = try roundTrip(part)
+        #expect(decoded.state == state)
+        #expect(decoded.toolCallId == "tc-state")
+    }
+
+    @Test func toolPartRoundTripsApprovalObjectAndMetadata() throws {
+        let part = ToolInvocationPart(
+            toolCallId: "tc-full", toolName: "search", state: .approvalResponded,
+            input: .object(["q": .string("x")]),
+            approval: ToolApproval(
+                id: "ap-1", approved: true, reason: "ok", isAutomatic: false, signature: "sig"
+            ),
+            providerExecuted: true,
+            preliminary: true,
+            title: "Search the web",
+            toolMetadata: .object(["desc": .string("lookup")]),
+            callProviderMetadata: .object(["p": .string("call")]),
+            resultProviderMetadata: .object(["p": .string("result")])
+        )
+        let decoded = try roundTrip(part)
+        #expect(decoded == part)
+        #expect(decoded.approval?.id == "ap-1")
+        #expect(decoded.approval?.approved == true)
+        #expect(decoded.providerExecuted == true)
+        #expect(decoded.preliminary == true)
+        #expect(decoded.title == "Search the web")
+    }
+
+    @Test func legacyTopLevelApprovalIdIsLiftedIntoApproval() throws {
+        // v6 persisted payload: state + bare top-level approvalId, no nested `approval`.
+        let json = """
+        {"toolCallId":"tc-leg","toolName":"delete","state":"approval-requested","input":{"id":"x"},"approvalId":"ap-leg"}
+        """.data(using: .utf8)!
+        let part = try JSONDecoder().decode(ToolInvocationPart.self, from: json)
+        #expect(part.state == .approvalRequested)
+        #expect(part.approval?.id == "ap-leg")
+        // Legacy field must not be re-encoded; only the structured approval persists.
+        let reencoded = try JSONEncoder().encode(part)
+        let parsed = try JSONSerialization.jsonObject(with: reencoded) as? [String: Any]
+        #expect(parsed?["approvalId"] == nil, "legacy approvalId must not be re-encoded")
+    }
+
+    @Test func toolPartMissingNewFieldsDecodesAsDefaults() throws {
+        let json = """
+        {"toolCallId":"tc-min","toolName":"t","state":"input-available","input":{}}
+        """.data(using: .utf8)!
+        let part = try JSONDecoder().decode(ToolInvocationPart.self, from: json)
+        #expect(part.approval == nil)
+        #expect(part.providerExecuted == false)
+        #expect(part.preliminary == false)
+        #expect(part.title == nil)
+        #expect(part.toolMetadata == nil)
+    }
+
     @Test func sourceURLPartRoundTrip() throws {
         let part = UIMessagePart.sourceURL(SourceURLPart(id: "src-1", url: "https://example.com", title: "Example"))
         let decoded = try roundTrip(part)
@@ -89,7 +161,7 @@ struct ModelCodableTests {
     }
 
     @Test func filePartRoundTrip() throws {
-        let part = UIMessagePart.file(FilePart(url: "https://storage.example.com/image.png", mediaType: "image/png", name: "image.png"))
+        let part = UIMessagePart.file(FilePart(url: "https://storage.example.com/image.png", mediaType: "image/png", filename: "image.png"))
         let decoded = try roundTrip(part)
         #expect(decoded == part)
     }
@@ -101,6 +173,38 @@ struct ModelCodableTests {
         ))
         let decoded = try roundTrip(part)
         #expect(decoded == part)
+    }
+
+    // MARK: - v7 new part cases (phase 03)
+
+    @Test func customPartRoundTrip() throws {
+        let part = UIMessagePart.custom(CustomContentPart(
+            kind: "google.grounding", providerMetadata: .object(["x": .int(1)])
+        ))
+        let decoded = try roundTrip(part)
+        #expect(decoded == part)
+    }
+
+    @Test func stepStartPartRoundTrip() throws {
+        let decoded = try roundTrip(UIMessagePart.stepStart)
+        #expect(decoded == .stepStart)
+    }
+
+    @Test func reasoningFilePartRoundTrip() throws {
+        let part = UIMessagePart.reasoningFile(FilePart(
+            url: "https://example.com/thought.bin", mediaType: "application/octet-stream"
+        ))
+        let decoded = try roundTrip(part)
+        #expect(decoded == part)
+    }
+
+    @Test func textPartCarriesState() throws {
+        let part = TextPart(text: "streaming", state: .streaming)
+        let decoded = try roundTrip(part)
+        #expect(decoded.state == .streaming)
+        // Absent state decodes as nil.
+        let plain = try JSONDecoder().decode(TextPart.self, from: #"{"text":"done"}"#.data(using: .utf8)!)
+        #expect(plain.state == nil)
     }
 
     // MARK: - UIMessage round-trip
@@ -184,12 +288,12 @@ struct ModelCodableTests {
     }
 
     @Test func newUIMessageWithFiles() {
-        let file = FilePart(url: "data:image/png;base64,abc", mediaType: "image/png", name: "photo.png")
+        let file = FilePart(url: "data:image/png;base64,abc", mediaType: "image/png", filename: "photo.png")
         let newMsg = NewUIMessage.user(text: "See this image", files: [file])
         let msg = newMsg.makeMessage(id: "msg-002")
         #expect(msg.parts.count == 2)
         if case .file(let fp) = msg.parts[1] {
-            #expect(fp.name == "photo.png")
+            #expect(fp.filename == "photo.png")
         } else {
             Issue.record("Expected file part")
         }
@@ -198,14 +302,14 @@ struct ModelCodableTests {
     // MARK: - FilePart new modes
 
     @Test func filePartWithFileIdRoundTrip() throws {
-        let fp = FilePart.withFileId("file-abc123", mediaType: "application/pdf", name: "report.pdf")
+        let fp = FilePart.withFileId("file-abc123", mediaType: "application/pdf", filename: "report.pdf")
         let part = UIMessagePart.file(fp)
         let decoded = try roundTrip(part)
         #expect(decoded == part)
         if case .file(let decodedFp) = decoded {
             #expect(decodedFp.fileId == "file-abc123")
             #expect(decodedFp.mediaType == "application/pdf")
-            #expect(decodedFp.name == "report.pdf")
+            #expect(decodedFp.filename == "report.pdf")
         } else {
             Issue.record("Expected file part")
         }
@@ -213,7 +317,7 @@ struct ModelCodableTests {
 
     @Test func filePartWithDataRoundTrip() throws {
         let rawData = Data([0x25, 0x50, 0x44, 0x46]) // %PDF
-        let fp = FilePart.withData(rawData, mediaType: "application/pdf", name: "inline.pdf")
+        let fp = FilePart.withData(rawData, mediaType: "application/pdf", filename: "inline.pdf")
         let part = UIMessagePart.file(fp)
         let decoded = try roundTrip(part)
         #expect(decoded == part)
@@ -225,28 +329,31 @@ struct ModelCodableTests {
         }
     }
 
-    @Test func imagePartRoundTrip() throws {
-        let fp = FilePart(url: "https://example.com/photo.png", mediaType: "image/png", name: "photo.png")
-        let part = UIMessagePart.image(fp)
+    @Test func imagePartRoundTripsAsFile() throws {
+        // v7: an image is a file part with an image media type.
+        let fp = FilePart(url: "https://example.com/photo.png", mediaType: "image/png", filename: "photo.png")
+        let part = UIMessagePart.file(fp)
         let decoded = try roundTrip(part)
         #expect(decoded == part)
-        if case .image(let decodedFp) = decoded {
+        if case .file(let decodedFp) = decoded {
             #expect(decodedFp.url == "https://example.com/photo.png")
             #expect(decodedFp.mediaType == "image/png")
+            #expect(decodedFp.isImage)
         } else {
-            Issue.record("Expected image part")
+            Issue.record("Expected file part")
         }
     }
 
-    @Test func imagePartWithFileIdRoundTrip() throws {
-        let fp = FilePart.withFileId("img-xyz", mediaType: "image/jpeg")
-        let part = UIMessagePart.image(fp)
-        let decoded = try roundTrip(part)
-        #expect(decoded == part)
-        if case .image(let decodedFp) = decoded {
-            #expect(decodedFp.fileId == "img-xyz")
+    @Test func legacyImageDiscriminatorDecodesAsFile() throws {
+        // Persisted v6 conversations encode images as {"type":"image",...}; v7 must
+        // remap the discriminator to .file rather than throw on decode.
+        let json = #"{"type":"image","url":"https://example.com/img.png","mediaType":"image/png"}"#
+        let decoded = try JSONDecoder().decode(UIMessagePart.self, from: json.data(using: .utf8)!)
+        if case .file(let fp) = decoded {
+            #expect(fp.url == "https://example.com/img.png")
+            #expect(fp.mediaType == "image/png")
         } else {
-            Issue.record("Expected image part")
+            Issue.record("Legacy image discriminator must decode as .file")
         }
     }
 
@@ -255,10 +362,11 @@ struct ModelCodableTests {
         let newMsg = NewUIMessage.user(text: "Look at this", images: [img])
         let msg = newMsg.makeMessage(id: "msg-img-001")
         #expect(msg.parts.count == 2)
-        if case .image(let fp) = msg.parts[1] {
+        if case .file(let fp) = msg.parts[1] {
             #expect(fp.url == "https://example.com/img.png")
+            #expect(fp.isImage)
         } else {
-            Issue.record("Expected image part")
+            Issue.record("Expected file part (image)")
         }
     }
 
@@ -267,9 +375,9 @@ struct ModelCodableTests {
         let img = FilePart(url: "https://example.com/img.png", mediaType: "image/png")
         let newMsg = NewUIMessage.user(text: "Mixed", files: [file], images: [img])
         let msg = newMsg.makeMessage(id: "msg-mixed")
-        // text + file + image
+        // text + file + file (images emit .file too)
         #expect(msg.parts.count == 3)
         guard case .file = msg.parts[1] else { Issue.record("Expected file at index 1"); return }
-        guard case .image = msg.parts[2] else { Issue.record("Expected image at index 2"); return }
+        guard case .file = msg.parts[2] else { Issue.record("Expected file (image) at index 2"); return }
     }
 }

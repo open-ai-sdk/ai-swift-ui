@@ -1,3 +1,5 @@
+import Foundation
+
 /// A custom data payload part of a UI message, emitted from a `data-*` chunk.
 /// The `name` corresponds to the suffix after "data-" in the chunk type (e.g. "plan", "steps").
 public struct DataPart: Codable, Sendable, Equatable {
@@ -22,14 +24,18 @@ public struct DataPart: Codable, Sendable, Equatable {
 
 public extension DataPart {
 
-    /// Token usage from a `data-usage` chunk.
-    /// Returns non-nil only when `name == "usage"` and the payload has the expected shape.
-    var usageTokens: UsageTokens? {
-        guard name == "usage", case .object(let obj) = data else { return nil }
-        guard let prompt = obj["promptTokens"]?.intValue,
-              let completion = obj["completionTokens"]?.intValue,
-              let total = obj["totalTokens"]?.intValue else { return nil }
-        return UsageTokens(promptTokens: prompt, completionTokens: completion, totalTokens: total)
+    /// Token usage from a `data-usage` chunk (back-compat accessor: v7 surfaces usage
+    /// on the `finish` chunk's message metadata; this remains for Go-legacy flat
+    /// `data-usage` payloads). Returns non-nil only when `name == "usage"` AND the
+    /// payload is the v7 nested shape (has `inputTokens`/`outputTokens`); a flat
+    /// prompt/completion payload yields `nil`.
+    var usage: Usage? {
+        guard name == "usage" else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: self.data.rawValue) else { return nil }
+        guard let decoded = try? JSONDecoder().decode(Usage.self, from: data) else { return nil }
+        // Require a v7-shaped payload; flat Go-legacy usage lacks these fields.
+        guard decoded.inputTokens != nil || decoded.outputTokens != nil else { return nil }
+        return decoded
     }
 
     /// Suggested follow-up questions from a `data-suggested-questions` chunk.
@@ -54,11 +60,4 @@ public extension DataPart {
         guard name == "steps", case .array(let arr) = data else { return nil }
         return arr.compactMap(\.stringValue)
     }
-}
-
-/// Token usage counts decoded from a `data-usage` chunk payload.
-public struct UsageTokens: Sendable, Equatable {
-    public let promptTokens: Int
-    public let completionTokens: Int
-    public let totalTokens: Int
 }

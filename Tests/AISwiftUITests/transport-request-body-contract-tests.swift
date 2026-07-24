@@ -128,6 +128,46 @@ struct TransportRequestBodyContractTests {
         #expect(parsed["metadata"] == nil)
     }
 
+    // MARK: - trigger / messageId (v7 wire fields)
+
+    @Test func defaultSubmitEncodesSubmitMessageTriggerAndNoMessageId() throws {
+        let transport = HTTPChatTransport(
+            apiURL: URL(string: "https://api.example.com/chat")!
+        )
+        // Default TransportSendRequest → a brand-new user submission.
+        let request = TransportSendRequest(id: "sess-submit", messages: [])
+        let urlReq = try transport.buildURLRequest(for: request)
+
+        guard let bodyData = urlReq.httpBody,
+              let parsed = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
+            Issue.record("Expected JSON body"); return
+        }
+
+        #expect(parsed["trigger"] as? String == "submit-message")
+        #expect(parsed["messageId"] == nil, "messageId must be absent on a new submission")
+    }
+
+    @Test func regenerateEncodesRegenerateMessageTriggerAndTargetMessageId() throws {
+        let transport = HTTPChatTransport(
+            apiURL: URL(string: "https://api.example.com/chat")!
+        )
+        let request = TransportSendRequest(
+            id: "sess-regen",
+            messages: [],
+            trigger: .regenerateMessage,
+            messageId: "msg-to-regenerate"
+        )
+        let urlReq = try transport.buildURLRequest(for: request)
+
+        guard let bodyData = urlReq.httpBody,
+              let parsed = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
+            Issue.record("Expected JSON body"); return
+        }
+
+        #expect(parsed["trigger"] as? String == "regenerate-message")
+        #expect(parsed["messageId"] as? String == "msg-to-regenerate")
+    }
+
     // MARK: - Message encoding
 
     @Test func encodesUserTextMessageWithPartsArray() throws {
@@ -176,7 +216,7 @@ struct TransportRequestBodyContractTests {
         let transport = HTTPChatTransport(
             apiURL: URL(string: "https://api.example.com/chat")!
         )
-        let filePart = FilePart(url: "data:application/pdf;base64,abc", mediaType: "application/pdf", name: "notes.pdf")
+        let filePart = FilePart(url: "data:application/pdf;base64,abc", mediaType: "application/pdf", filename: "notes.pdf")
         let msg = UIMessage(id: "u1", role: .user, parts: [
             .text(TextPart(text: "See attached")),
             .file(filePart),
@@ -195,7 +235,7 @@ struct TransportRequestBodyContractTests {
         #expect(fileParts.count == 1)
         #expect(fileParts[0]["url"] as? String == "data:application/pdf;base64,abc")
         #expect(fileParts[0]["mediaType"] as? String == "application/pdf")
-        #expect(fileParts[0]["name"] as? String == "notes.pdf")
+        #expect(fileParts[0]["filename"] as? String == "notes.pdf")
     }
 }
 
@@ -205,7 +245,7 @@ struct FilePartEncodingTests {
 
     @Test func encodesFilePartWithFileId() throws {
         let transport = HTTPChatTransport(apiURL: URL(string: "https://api.example.com/chat")!)
-        let fp = FilePart.withFileId("file-xyz789", mediaType: "application/pdf", name: "report.pdf")
+        let fp = FilePart.withFileId("file-xyz789", mediaType: "application/pdf", filename: "report.pdf")
         let msg = UIMessage(id: "u1", role: .user, parts: [.file(fp)])
         let request = TransportSendRequest(id: "sess-fileid", messages: [msg])
         let urlReq = try transport.buildURLRequest(for: request)
@@ -221,14 +261,14 @@ struct FilePartEncodingTests {
         #expect(fileParts.count == 1)
         #expect(fileParts[0]["fileId"] as? String == "file-xyz789")
         #expect(fileParts[0]["mediaType"] as? String == "application/pdf")
-        #expect(fileParts[0]["name"] as? String == "report.pdf")
+        #expect(fileParts[0]["filename"] as? String == "report.pdf")
         #expect(fileParts[0]["url"] == nil, "url must be absent when fileId is set")
     }
 
     @Test func encodesFilePartWithInlineData() throws {
         let transport = HTTPChatTransport(apiURL: URL(string: "https://api.example.com/chat")!)
         let rawData = Data([0x25, 0x50, 0x44, 0x46]) // %PDF
-        let fp = FilePart.withData(rawData, mediaType: "application/pdf", name: "inline.pdf")
+        let fp = FilePart.withData(rawData, mediaType: "application/pdf", filename: "inline.pdf")
         let msg = UIMessage(id: "u1", role: .user, parts: [.file(fp)])
         let request = TransportSendRequest(id: "sess-data", messages: [msg])
         let urlReq = try transport.buildURLRequest(for: request)
@@ -248,10 +288,11 @@ struct FilePartEncodingTests {
         #expect(fileParts[0]["fileId"] == nil, "fileId must be absent when data is set")
     }
 
-    @Test func encodesImagePartWithUrl() throws {
+    @Test func encodesImageAsFilePart() throws {
+        // v7: images are file parts; the transport emits type "file" for all file-like parts.
         let transport = HTTPChatTransport(apiURL: URL(string: "https://api.example.com/chat")!)
-        let fp = FilePart(url: "https://example.com/photo.png", mediaType: "image/png", name: "photo.png")
-        let msg = UIMessage(id: "u1", role: .user, parts: [.image(fp)])
+        let fp = FilePart(url: "https://example.com/photo.png", mediaType: "image/png", filename: "photo.png")
+        let msg = UIMessage(id: "u1", role: .user, parts: [.file(fp)])
         let request = TransportSendRequest(id: "sess-image", messages: [msg])
         let urlReq = try transport.buildURLRequest(for: request)
 
@@ -262,11 +303,11 @@ struct FilePartEncodingTests {
             Issue.record("Expected messages with parts"); return
         }
 
-        let imageParts = parts.filter { $0["type"] as? String == "image" }
-        #expect(imageParts.count == 1)
-        #expect(imageParts[0]["url"] as? String == "https://example.com/photo.png")
-        #expect(imageParts[0]["mediaType"] as? String == "image/png")
-        #expect(imageParts[0]["name"] as? String == "photo.png")
+        let fileParts = parts.filter { $0["type"] as? String == "file" }
+        #expect(fileParts.count == 1)
+        #expect(fileParts[0]["url"] as? String == "https://example.com/photo.png")
+        #expect(fileParts[0]["mediaType"] as? String == "image/png")
+        #expect(fileParts[0]["filename"] as? String == "photo.png")
     }
 
     @Test func fileIdTakesPriorityOverDataAndUrl() throws {

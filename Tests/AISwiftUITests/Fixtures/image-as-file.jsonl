@@ -1,0 +1,5 @@
+data: {"type":"start","messageId":"msg-img"}
+data: {"type":"start-step"}
+data: {"type":"image","url":"https://files.example.com/cat.png","mediaType":"image/png","thoughtSignature":"sig-abc"}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

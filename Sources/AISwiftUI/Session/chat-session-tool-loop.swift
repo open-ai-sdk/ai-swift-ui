@@ -18,7 +18,7 @@ extension ChatSession {
     ///   - output: The JSON result of the tool execution.
     ///   - errorText: When non-nil, the part state is set to `.outputError`.
     ///   - options: Optional per-request options forwarded to the re-submit.
-    public func addToolResult(
+    public func addToolOutput(
         toolCallId: String,
         output: JSONValue,
         errorText: String? = nil,
@@ -47,8 +47,29 @@ extension ChatSession {
         }
     }
 
+    /// Mutate the `ToolInvocationPart` matching an approval id, scoped to the LAST
+    /// assistant message (an approval response targets the active turn, never a stale
+    /// prior-message part). Returns whether a matching part was found.
+    @discardableResult
+    func updateToolPart(approvalId: String, mutation: (inout ToolInvocationPart) -> Void) -> Bool {
+        guard let lastIdx = messages.lastIndex(where: { $0.role == .assistant }) else { return false }
+        let parts = messages[lastIdx].parts
+        for partIdx in parts.indices.reversed() {
+            if case .toolInvocation(var part) = parts[partIdx],
+               part.approval?.id == approvalId {
+                mutation(&part)
+                messages[lastIdx].parts[partIdx] = .toolInvocation(part)
+                return true
+            }
+        }
+        return false
+    }
+
     /// Re-submit to the assistant if `sendAutomaticallyWhen` approves and iteration budget allows.
     func autoResubmitIfNeeded(options: ChatRequestOptions?) async {
+        // Never resubmit an aborted/cancelled stream (defence against a tool Task
+        // that outlives stop()).
+        guard !isAborted else { return }
         guard let condition = sendAutomaticallyWhen else { return }
         guard toolIterationCount < ChatSession.maxToolIterations else { return }
         guard await condition(messages) else { return }

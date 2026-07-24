@@ -1,0 +1,6 @@
+data: {"type":"start","messageId":"msg-approval"}
+data: {"type":"start-step"}
+data: {"type":"tool-approval-request","approvalId":"ap1","toolCallId":"tc1","toolName":"delete_account","input":{"id":"acc-1"}}
+data: {"type":"tool-approval-response","approvalId":"ap1","approved":true,"reason":"user confirmed"}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop"}

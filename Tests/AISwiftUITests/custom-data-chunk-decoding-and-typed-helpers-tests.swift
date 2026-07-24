@@ -25,43 +25,43 @@ struct CustomDataChunkDecodingAndTypedHelpersTests {
         #expect(obj["totalTokens"]?.intValue == 165)
     }
 
-    @Test func dataPartUsageTokensAccessor() {
+    @Test func dataPartUsageAccessorDecodesNestedShape() {
         let data = JSONValue.object([
-            "promptTokens": .int(100),
-            "completionTokens": .int(50),
+            "inputTokens": .int(100),
+            "outputTokens": .int(50),
             "totalTokens": .int(150),
+            "outputTokenDetails": .object(["reasoningTokens": .int(20)]),
         ])
         let part = DataPart(name: "usage", data: data)
-        let usage = part.usageTokens
-        #expect(usage?.promptTokens == 100)
-        #expect(usage?.completionTokens == 50)
+        let usage = part.usage
+        #expect(usage?.inputTokens == 100)
+        #expect(usage?.outputTokens == 50)
         #expect(usage?.totalTokens == 150)
+        #expect(usage?.outputTokenDetails?.reasoningTokens == 20)
     }
 
-    @Test func dataPartUsageTokensReturnsNilForWrongName() {
+    @Test func dataPartUsageReturnsNilForWrongName() {
         let data = JSONValue.object([
-            "promptTokens": .int(100),
-            "completionTokens": .int(50),
+            "inputTokens": .int(100),
+            "outputTokens": .int(50),
             "totalTokens": .int(150),
         ])
         let part = DataPart(name: "other", data: data)
-        #expect(part.usageTokens == nil)
+        #expect(part.usage == nil)
     }
 
-    @Test func dataPartUsageTokensReturnsNilForMissingFields() {
-        let part = DataPart(name: "usage", data: .object(["promptTokens": .int(10)]))
-        #expect(part.usageTokens == nil)
+    @Test func dataPartUsageReturnsNilForFlatLegacyPayload() {
+        // Flat Go-legacy data-usage (prompt/completion tokens) is not the v7 shape.
+        let part = DataPart(name: "usage", data: .object([
+            "promptTokens": .int(10),
+            "completionTokens": .int(5),
+            "totalTokens": .int(15),
+        ]))
+        #expect(part.usage == nil)
     }
 
-    @Test func uiMessageUsageTokensHelper() throws {
-        let usageChunk = UIMessageChunk.data(
-            name: "usage",
-            payload: .object([
-                "promptTokens": .int(200),
-                "completionTokens": .int(80),
-                "totalTokens": .int(280),
-            ])
-        )
+    @Test func uiMessageUsageReadsFromFinishMetadata() throws {
+        // v7 primary path: usage arrives on the finish chunk's messageMetadata.
         var reducer = UIMessageStreamReducer(messageId: "msg-usage")
         reducer.apply(.start(messageId: "msg-usage"))
         reducer.apply(.startStep)
@@ -69,12 +69,18 @@ struct CustomDataChunkDecodingAndTypedHelpersTests {
         reducer.apply(.textDelta(id: "t1", delta: "answer"))
         reducer.apply(.textEnd(id: "t1"))
         reducer.apply(.finishStep)
-        reducer.apply(usageChunk)
-        reducer.apply(.finish())
+        reducer.apply(.finish(
+            finishReason: "stop",
+            metadata: ["usage": .object([
+                "inputTokens": .int(200),
+                "outputTokens": .int(80),
+                "totalTokens": .int(280),
+            ])]
+        ))
 
-        let usage = reducer.message.usageTokens
-        #expect(usage?.promptTokens == 200)
-        #expect(usage?.completionTokens == 80)
+        let usage = reducer.message.usage
+        #expect(usage?.inputTokens == 200)
+        #expect(usage?.outputTokens == 80)
         #expect(usage?.totalTokens == 280)
     }
 

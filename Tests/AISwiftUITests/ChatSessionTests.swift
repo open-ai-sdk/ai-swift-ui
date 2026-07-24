@@ -156,7 +156,7 @@ struct ChatSessionTests {
         #expect(session.status == .error)
     }
 
-    @Test func onDataPartCallbackFires() async throws {
+    @Test func onDataCallbackFires() async throws {
         let transport = MockChatTransport(chunks: [
             .start(messageId: "msg-data"),
             .startStep,
@@ -170,7 +170,7 @@ struct ChatSessionTests {
         let session = ChatSession(id: "session-data", transport: transport)
 
         var dataEvents: [(String, Any)] = []
-        session.onDataPart = { name, payload in dataEvents.append((name, payload)) }
+        session.onData = { name, payload in dataEvents.append((name, payload)) }
 
         await session.send(.user(text: "query"))
 

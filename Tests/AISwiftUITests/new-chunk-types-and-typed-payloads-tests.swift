@@ -65,7 +65,7 @@ struct NewChunkTypeDecodingTests {
     @Test func decodesSourceURLChunk() throws {
         let json = #"data: {"type":"source-url","sourceId":"src-abc","url":"https://example.com","title":"Example Page"}"#
         let chunk = try decoder.decode(json)
-        guard case .sourceURL(let sourceId, let url, let title) = chunk else {
+        guard case .sourceURL(let sourceId, let url, let title, _) = chunk else {
             Issue.record("Expected .sourceURL"); return
         }
         #expect(sourceId == "src-abc")
@@ -76,7 +76,7 @@ struct NewChunkTypeDecodingTests {
     @Test func decodesSourceURLChunkWithoutTitle() throws {
         let json = #"data: {"type":"source-url","sourceId":"src-abc","url":"https://example.com"}"#
         let chunk = try decoder.decode(json)
-        guard case .sourceURL(let sourceId, let url, let title) = chunk else {
+        guard case .sourceURL(let sourceId, let url, let title, _) = chunk else {
             Issue.record("Expected .sourceURL"); return
         }
         #expect(sourceId == "src-abc")
@@ -92,7 +92,7 @@ struct NewChunkTypeDecodingTests {
             "mediaType":"application/pdf","title":"Research Paper","filename":"paper.pdf"}
             """
         let chunk = try decoder.decode(json)
-        guard case .sourceDocument(let sourceId, let mediaType, let title, let filename) = chunk else {
+        guard case .sourceDocument(let sourceId, let mediaType, let title, let filename, _) = chunk else {
             Issue.record("Expected .sourceDocument"); return
         }
         #expect(sourceId == "doc-1")
@@ -106,11 +106,77 @@ struct NewChunkTypeDecodingTests {
     @Test func decodesFileChunk() throws {
         let json = #"data: {"type":"file","url":"https://files.example.com/doc.pdf","mediaType":"application/pdf"}"#
         let chunk = try decoder.decode(json)
-        guard case .file(let url, let mediaType) = chunk else {
+        guard case .file(let url, let mediaType, _, _) = chunk else {
             Issue.record("Expected .file"); return
         }
         #expect(url == "https://files.example.com/doc.pdf")
         #expect(mediaType == "application/pdf")
+    }
+
+    @Test func decodesFileChunkWithV7Fields() throws {
+        let json = #"data: {"type":"file","url":"https://files.example.com/doc.pdf","mediaType":"application/pdf","filename":"report.pdf","providerMetadata":{"x":{"k":"v"}}}"#
+        let chunk = try decoder.decode(json)
+        guard case .file(let url, let mediaType, let filename, let providerMetadata) = chunk else {
+            Issue.record("Expected .file"); return
+        }
+        #expect(url == "https://files.example.com/doc.pdf")
+        #expect(filename == "report.pdf")
+        #expect(providerMetadata != nil)
+    }
+
+    // MARK: - v7 new chunk types (custom / reasoning-file / tool-approval-response)
+
+    @Test func decodesCustomChunk() throws {
+        let json = #"data: {"type":"custom","kind":"test-provider.compaction","providerMetadata":{"a":1}}"#
+        let chunk = try decoder.decode(json)
+        guard case .custom(let kind, let providerMetadata) = chunk else {
+            Issue.record("Expected .custom"); return
+        }
+        #expect(kind == "test-provider.compaction")
+        #expect(providerMetadata != nil)
+    }
+
+    @Test func decodesReasoningFileChunk() throws {
+        let json = #"data: {"type":"reasoning-file","url":"https://files.example.com/thought.bin","mediaType":"application/octet-stream"}"#
+        let chunk = try decoder.decode(json)
+        guard case .reasoningFile(let url, let mediaType, _) = chunk else {
+            Issue.record("Expected .reasoningFile"); return
+        }
+        #expect(url == "https://files.example.com/thought.bin")
+        #expect(mediaType == "application/octet-stream")
+    }
+
+    @Test func decodesToolApprovalResponseChunk() throws {
+        let json = #"data: {"type":"tool-approval-response","approvalId":"ap-1","approved":true,"reason":"ok"}"#
+        let chunk = try decoder.decode(json)
+        guard case .toolApprovalResponse(let approvalId, let approved, let reason, _, _) = chunk else {
+            Issue.record("Expected .toolApprovalResponse"); return
+        }
+        #expect(approvalId == "ap-1")
+        #expect(approved == true)
+        #expect(reason == "ok")
+    }
+
+    @Test func decodesToolInputWithV7Extras() throws {
+        let json = #"data: {"type":"tool-input-available","toolCallId":"tc1","toolName":"search","input":{"q":"go"},"providerExecuted":true,"dynamic":true,"title":"Search","toolMetadata":{"desc":"lookup"}}"#
+        let chunk = try decoder.decode(json)
+        guard case .toolInputAvailable(_, _, _, let extras) = chunk else {
+            Issue.record("Expected .toolInputAvailable"); return
+        }
+        #expect(extras.providerExecuted == true)
+        #expect(extras.isDynamic == true)
+        #expect(extras.title == "Search")
+        #expect(extras.toolMetadata != nil)
+    }
+
+    @Test func unknownChunkTypeStillFallsBackToUnknownData() throws {
+        // Permissive decoding retained: an unrecognized type maps to data(name: "unknown-<type>").
+        let json = #"data: {"type":"some-future-type","foo":"bar"}"#
+        let chunk = try decoder.decode(json)
+        guard case .data(let name, _, _, _) = chunk else {
+            Issue.record("Expected unknown-<type> data fallback"); return
+        }
+        #expect(name == "unknown-some-future-type")
     }
 
     // MARK: - finish with finishReason
@@ -218,7 +284,7 @@ struct ReducerNewChunkTests {
 
     @Test func reducerAppendsSourceURLPartFromSourceURLChunk() {
         var reducer = UIMessageStreamReducer(messageId: "msg-srcurl")
-        reducer.apply(.sourceURL(sourceId: "src-1", url: "https://example.com", title: "Example"))
+        reducer.apply(.sourceURL(sourceId: "src-1", url: "https://example.com", title: "Example", providerMetadata: nil))
 
         let sources = reducer.message.sources
         #expect(sources.count == 1)
@@ -237,7 +303,7 @@ struct ReducerNewChunkTests {
         var reducer = UIMessageStreamReducer(messageId: "msg-srcdoc")
         reducer.apply(.sourceDocument(
             sourceId: "doc-1", mediaType: "application/pdf",
-            title: "Research Paper", filename: "paper.pdf"
+            title: "Research Paper", filename: "paper.pdf", providerMetadata: nil
         ))
 
         let sources = reducer.message.sources
@@ -256,7 +322,7 @@ struct ReducerNewChunkTests {
 
     @Test func reducerAppendsFilePartFromFileChunk() {
         var reducer = UIMessageStreamReducer(messageId: "msg-file")
-        reducer.apply(.file(url: "https://files.example.com/doc.pdf", mediaType: "application/pdf"))
+        reducer.apply(.file(url: "https://files.example.com/doc.pdf", mediaType: "application/pdf", filename: nil, providerMetadata: nil))
 
         let parts = reducer.message.parts
         #expect(parts.count == 1)
@@ -372,7 +438,7 @@ struct ReducerToolErrorApprovalTests {
         var reducer = UIMessageStreamReducer(messageId: "msg-tie")
         reducer.apply(.toolInputError(
             toolCallId: "tc1", toolName: "search",
-            input: .object(["q": .string("go")]), errorText: "invalid args"
+            input: .object(["q": .string("go")]), errorText: "invalid args", extras: .empty
         ))
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
@@ -383,10 +449,10 @@ struct ReducerToolErrorApprovalTests {
 
     @Test func toolInputErrorUpdatesExistingPart() {
         var reducer = UIMessageStreamReducer(messageId: "msg-tie-update")
-        reducer.apply(.toolInputStart(toolCallId: "tc1", toolName: "search"))
+        reducer.apply(.toolInputStart(toolCallId: "tc1", toolName: "search", extras: .empty))
         reducer.apply(.toolInputError(
             toolCallId: "tc1", toolName: "search",
-            input: .null, errorText: "schema mismatch"
+            input: .null, errorText: "schema mismatch", extras: .empty
         ))
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
@@ -396,8 +462,8 @@ struct ReducerToolErrorApprovalTests {
 
     @Test func toolOutputErrorSetsErrorStateOnExistingPart() {
         var reducer = UIMessageStreamReducer(messageId: "msg-toe")
-        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "calc", input: .null))
-        reducer.apply(.toolOutputError(toolCallId: "tc1", errorText: "execution failed"))
+        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "calc", input: .null, extras: .empty))
+        reducer.apply(.toolOutputError(toolCallId: "tc1", errorText: "execution failed", extras: .empty))
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
         #expect(invocations[0].state == .outputError)
@@ -406,13 +472,13 @@ struct ReducerToolErrorApprovalTests {
 
     @Test func toolOutputErrorIgnoresUnknownToolCallId() {
         var reducer = UIMessageStreamReducer(messageId: "msg-toe-unknown")
-        reducer.apply(.toolOutputError(toolCallId: "unknown", errorText: "oops"))
+        reducer.apply(.toolOutputError(toolCallId: "unknown", errorText: "oops", extras: .empty))
         #expect(reducer.message.toolInvocations.isEmpty)
     }
 
     @Test func toolOutputDeniedSetsOutputDeniedState() {
         var reducer = UIMessageStreamReducer(messageId: "msg-tod")
-        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "delete", input: .null))
+        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "delete", input: .null, extras: .empty))
         reducer.apply(.toolOutputDenied(toolCallId: "tc1"))
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
@@ -434,13 +500,13 @@ struct ReducerToolErrorApprovalTests {
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
         #expect(invocations[0].state == .approvalRequested)
-        #expect(invocations[0].approvalId == "ap1")
+        #expect(invocations[0].approval?.id == "ap1")
         #expect(invocations[0].toolName == "delete")
     }
 
     @Test func toolApprovalRequestUpdatesExistingPart() {
         var reducer = UIMessageStreamReducer(messageId: "msg-tar-update")
-        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "delete", input: .null))
+        reducer.apply(.toolInputAvailable(toolCallId: "tc1", toolName: "delete", input: .null, extras: .empty))
         reducer.apply(.toolApprovalRequest(
             approvalId: "ap2", toolCallId: "tc1",
             toolName: "delete", input: .null
@@ -448,7 +514,7 @@ struct ReducerToolErrorApprovalTests {
         let invocations = reducer.message.toolInvocations
         #expect(invocations.count == 1)
         #expect(invocations[0].state == .approvalRequested)
-        #expect(invocations[0].approvalId == "ap2")
+        #expect(invocations[0].approval?.id == "ap2")
     }
 }
 

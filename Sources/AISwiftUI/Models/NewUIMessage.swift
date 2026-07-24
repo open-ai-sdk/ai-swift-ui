@@ -22,8 +22,10 @@ public struct NewUIMessage: Sendable {
     /// Converts this value into a full `UIMessage` with a new UUID.
     public func makeMessage(id: String = UUID().uuidString, createdAt: Date = Date()) -> UIMessage {
         var parts: [UIMessagePart] = [.text(TextPart(text: text))]
+        // v7 collapses images into the single `.file` shape (an image is a file whose
+        // mediaType is image/*), so both arrays emit `.file` parts.
         parts += files.map { .file($0) }
-        parts += images.map { .image($0) }
+        parts += images.map { .file($0) }
         return UIMessage(id: id, role: role, parts: parts, createdAt: createdAt)
     }
 }

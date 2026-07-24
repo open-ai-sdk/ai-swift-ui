@@ -54,9 +54,10 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         #expect(assistant.primaryText == "The answer is 42.")
 
         let parts = assistant.parts
-        #expect(parts.count == 2)
-        guard case .reasoning(let rp) = parts[0] else {
-            Issue.record("Expected reasoning part first"); return
+        // step-start boundary + reasoning + text
+        #expect(parts.count == 3)
+        guard case .reasoning(let rp) = parts[1] else {
+            Issue.record("Expected reasoning part after step-start"); return
         }
         #expect(rp.reasoning == "Let me think... analyzing the question.")
         #expect(rp.signature == nil)
@@ -68,12 +69,12 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         let transport = MockChatTransport(chunks: [
             .start(messageId: "msg-tool-001"),
             .startStep,
-            .toolInputStart(toolCallId: "tc-abc", toolName: "search_documents"),
+            .toolInputStart(toolCallId: "tc-abc", toolName: "search_documents", extras: .empty),
             .toolInputDelta(toolCallId: "tc-abc", inputTextDelta: "{\"query\":\"Go concurrency\"}"),
             .toolInputAvailable(toolCallId: "tc-abc", toolName: "search_documents",
-                                input: .object(["query": .string("Go concurrency")])),
+                                input: .object(["query": .string("Go concurrency")]), extras: .empty),
             .toolOutputAvailable(toolCallId: "tc-abc",
-                                 output: .object(["results": .array([.string("doc-1"), .string("doc-2")])])),
+                                 output: .object(["results": .array([.string("doc-1"), .string("doc-2")])]), extras: .empty),
             .data(name: "document-references", payload: .array([
                 .object(["id": .string("doc-1"), "title": .string("Concurrency in Go")]),
                 .object(["id": .string("doc-2"), "title": .string("Go Patterns")]),
@@ -109,11 +110,8 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         #expect(docRefs[0].id == "doc-1")
         #expect(docRefs[0].title == "Concurrency in Go")
 
-        // Usage tokens
-        let usage = assistant.usageTokens
-        #expect(usage?.promptTokens == 120)
-        #expect(usage?.completionTokens == 45)
-        #expect(usage?.totalTokens == 165)
+        // Flat (Go-legacy) data-usage → UIMessage.usage reads metadata, which is nil here.
+        #expect(assistant.usage == nil)
 
         #expect(session.status == .ready)
     }
@@ -129,11 +127,11 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
             .reasoningStart(id: "r1"),
             .reasoningDelta(id: "r1", delta: "I need to search for recent AI news."),
             .reasoningEnd(id: "r1", signature: nil),
-            .toolInputStart(toolCallId: "ws-1", toolName: "web_search"),
+            .toolInputStart(toolCallId: "ws-1", toolName: "web_search", extras: .empty),
             .toolInputAvailable(toolCallId: "ws-1", toolName: "web_search",
-                                input: .object(["query": .string("latest AI 2025")])),
+                                input: .object(["query": .string("latest AI 2025")]), extras: .empty),
             .toolOutputAvailable(toolCallId: "ws-1",
-                                 output: .object(["results": .array([.string("GPT-5"), .string("Gemini 2.0")])])),
+                                 output: .object(["results": .array([.string("GPT-5"), .string("Gemini 2.0")])]), extras: .empty),
             .finishStep,
             .startStep,
             .textStart(id: "text_2"),
@@ -179,8 +177,8 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         #expect(questions?.count == 2)
         #expect(questions?[0] == "How does GPT-5 compare to Gemini 2.0?")
 
-        // Usage via helper
-        #expect(assistant.usageTokens?.totalTokens == 339)
+        // Flat (Go-legacy) data-usage → UIMessage.usage is nil (no metadata usage).
+        #expect(assistant.usage == nil)
 
         #expect(session.status == .ready)
     }
@@ -226,9 +224,9 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         #expect(assistant.id == serverMsgId)
     }
 
-    // MARK: - onDataPart fires for all data-* chunks
+    // MARK: - onData fires for all data-* chunks
 
-    @Test func onDataPartCallbackReceivesAllDataChunks() async throws {
+    @Test func onDataCallbackReceivesAllDataChunks() async throws {
         let transport = MockChatTransport(chunks: [
             .start(messageId: "msg-callbacks"),
             .startStep,
@@ -250,7 +248,7 @@ struct SessionIntegrationWithRealisticChunkSequencesTests {
         let session = ChatSession(id: "sess-data-cb", transport: transport)
 
         var receivedNames: [String] = []
-        session.onDataPart = { name, _ in receivedNames.append(name) }
+        session.onData = { name, _ in receivedNames.append(name) }
 
         await session.send(.user(text: "go"))
 

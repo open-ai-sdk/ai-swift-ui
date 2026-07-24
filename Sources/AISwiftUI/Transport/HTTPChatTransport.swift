@@ -156,6 +156,8 @@ public final class HTTPChatTransport: ChatTransport, @unchecked Sendable {
         let envelope = ChatRequestEnvelope(
             id: prepared.chatId,
             messages: prepared.messages.map { makeEncodableMessage($0) },
+            trigger: request.trigger.rawValue,
+            messageId: request.messageId,
             body: prepared.body.isEmpty ? nil : prepared.body,
             metadata: request.options?.metadata.isEmpty == false ? request.options?.metadata : nil
         )
@@ -168,6 +170,8 @@ public final class HTTPChatTransport: ChatTransport, @unchecked Sendable {
         let envelope = ChatRequestEnvelope(
             id: request.id,
             messages: request.messages.map { makeEncodableMessage($0) },
+            trigger: request.trigger.rawValue,
+            messageId: request.messageId,
             body: body?.isEmpty == false ? body : nil,
             metadata: metadata?.isEmpty == false ? metadata : nil
         )
@@ -187,9 +191,8 @@ public final class HTTPChatTransport: ChatTransport, @unchecked Sendable {
         case .text(let p):
             return .text(p.text)
         case .file(let p):
-            return .file(makeEncodableFilePart(p), type: "file")
-        case .image(let p):
-            return .file(makeEncodableFilePart(p), type: "image")
+            // v7: images are file parts (mediaType image/*); all file parts emit type "file".
+            return .file(makeEncodableFilePart(p))
         default:
             return nil
         }
@@ -198,7 +201,7 @@ public final class HTTPChatTransport: ChatTransport, @unchecked Sendable {
     private func makeEncodableFilePart(_ p: FilePart) -> EncodableFilePart {
         EncodableFilePart(
             mediaType: p.mediaType,
-            name: p.name,
+            filename: p.filename,
             url: p.url,
             data: p.data,
             fileId: p.fileId

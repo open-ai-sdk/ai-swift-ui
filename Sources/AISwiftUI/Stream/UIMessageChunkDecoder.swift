@@ -93,25 +93,37 @@ public struct UIMessageChunkDecoder: Sendable {
         let tcId = raw["toolCallId"] as? String ?? ""
         switch type {
         case "tool-input-start":
-            return .toolInputStart(toolCallId: tcId, toolName: raw["toolName"] as? String ?? "")
+            return .toolInputStart(
+                toolCallId: tcId, toolName: raw["toolName"] as? String ?? "",
+                extras: parseToolExtras(from: raw)
+            )
         case "tool-input-delta":
             return .toolInputDelta(toolCallId: tcId, inputTextDelta: raw["inputTextDelta"] as? String ?? "")
         case "tool-input-available":
             let input = try decodeJSONValueField("input", from: raw)
-            return .toolInputAvailable(toolCallId: tcId, toolName: raw["toolName"] as? String ?? "", input: input)
+            return .toolInputAvailable(
+                toolCallId: tcId, toolName: raw["toolName"] as? String ?? "", input: input,
+                extras: parseToolExtras(from: raw)
+            )
         case "tool-output-available":
             let output = try decodeJSONValueField("output", from: raw)
-            return .toolOutputAvailable(toolCallId: tcId, output: output)
+            return .toolOutputAvailable(
+                toolCallId: tcId, output: output, extras: parseToolExtras(from: raw)
+            )
         case "tool-input-error":
             let input = try decodeJSONValueField("input", from: raw)
             return .toolInputError(
                 toolCallId: tcId,
                 toolName: raw["toolName"] as? String ?? "",
                 input: input,
-                errorText: raw["errorText"] as? String ?? ""
+                errorText: raw["errorText"] as? String ?? "",
+                extras: parseToolExtras(from: raw)
             )
         case "tool-output-error":
-            return .toolOutputError(toolCallId: tcId, errorText: raw["errorText"] as? String ?? "")
+            return .toolOutputError(
+                toolCallId: tcId, errorText: raw["errorText"] as? String ?? "",
+                extras: parseToolExtras(from: raw)
+            )
         case "tool-output-denied":
             return .toolOutputDenied(toolCallId: tcId)
         case "tool-approval-request":
@@ -122,9 +134,35 @@ public struct UIMessageChunkDecoder: Sendable {
                 toolName: raw["toolName"] as? String ?? "",
                 input: input
             )
+        case "tool-approval-response":
+            return .toolApprovalResponse(
+                approvalId: raw["approvalId"] as? String ?? "",
+                approved: raw["approved"] as? Bool ?? false,
+                reason: raw["reason"] as? String,
+                providerExecuted: raw["providerExecuted"] as? Bool,
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
+            )
         default:
             return nil
         }
+    }
+
+    /// Builds the optional v7 metadata bundle shared by tool chunks.
+    private func parseToolExtras(from raw: [String: Any]) -> ToolChunkExtras {
+        ToolChunkExtras(
+            providerExecuted: raw["providerExecuted"] as? Bool,
+            providerMetadata: optionalJSON("providerMetadata", from: raw),
+            toolMetadata: optionalJSON("toolMetadata", from: raw),
+            isDynamic: raw["dynamic"] as? Bool,
+            title: raw["title"] as? String,
+            preliminary: raw["preliminary"] as? Bool
+        )
+    }
+
+    /// Decodes a JSON object field to `JSONValue`, or `nil` when the key is absent.
+    private func optionalJSON(_ key: String, from raw: [String: Any]) -> JSONValue? {
+        guard let value = raw[key] else { return nil }
+        return try? JSONValue(any: value)
     }
 
     private func parseSourceChunk(type: String, raw: [String: Any]) -> UIMessageChunk? {
@@ -171,25 +209,40 @@ public struct UIMessageChunkDecoder: Sendable {
             return .sourceURL(
                 sourceId: raw["sourceId"] as? String ?? "",
                 url: raw["url"] as? String ?? "",
-                title: raw["title"] as? String
+                title: raw["title"] as? String,
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
             )
         case "source-document":
             return .sourceDocument(
                 sourceId: raw["sourceId"] as? String ?? "",
                 mediaType: raw["mediaType"] as? String ?? "",
                 title: raw["title"] as? String ?? "",
-                filename: raw["filename"] as? String ?? ""
+                filename: raw["filename"] as? String ?? "",
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
             )
         case "file":
             return .file(
                 url: raw["url"] as? String ?? "",
-                mediaType: raw["mediaType"] as? String ?? ""
+                mediaType: raw["mediaType"] as? String ?? "",
+                filename: raw["filename"] as? String,
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
             )
         case "image":
             return .image(
                 url: raw["url"] as? String ?? "",
                 mediaType: raw["mediaType"] as? String ?? "",
                 thoughtSignature: raw["thoughtSignature"] as? String
+            )
+        case "reasoning-file":
+            return .reasoningFile(
+                url: raw["url"] as? String ?? "",
+                mediaType: raw["mediaType"] as? String ?? "",
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
+            )
+        case "custom":
+            return .custom(
+                kind: raw["kind"] as? String ?? "custom",
+                providerMetadata: optionalJSON("providerMetadata", from: raw)
             )
         default:
             return nil

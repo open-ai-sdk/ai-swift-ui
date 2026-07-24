@@ -9,7 +9,7 @@ private struct MockAttachmentUploader: AttachmentUploader {
     let returnFileId: String
 
     func upload(_ attachment: PendingAttachment) async throws -> FilePart {
-        .withFileId(returnFileId, mediaType: attachment.mimeType, name: attachment.filename)
+        .withFileId(returnFileId, mediaType: attachment.mimeType, filename: attachment.filename)
     }
 }
 

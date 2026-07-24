@@ -36,7 +36,7 @@ extension ChatSession {
 
     /// Resubmit the current conversation without adding a new user message.
     public func resubmit(options: ChatRequestOptions? = nil) async {
-        await prepareAndStream(options: options)
+        await prepareAndStream(options: options, trigger: .regenerateMessage)
     }
 
     // MARK: - Attachments
@@ -60,9 +60,11 @@ extension ChatSession {
 
     /// Attempt to reconnect to an in-progress stream. No-op if transport doesn't support it.
     public func resumeStream(options: ChatRequestOptions? = nil) async {
-        let request = TransportSendRequest(id: id, messages: messages, options: options)
+        let request = TransportSendRequest(
+            id: id, messages: messages, options: options, trigger: .regenerateMessage
+        )
         guard transport.reconnectToStream(request) != nil else { return }
-        await prepareAndStream(options: options)
+        await prepareAndStream(options: options, trigger: .regenerateMessage)
     }
 
     // MARK: - Snapshot / restore
@@ -81,13 +83,21 @@ extension ChatSession {
     // MARK: - Internal
 
     /// Shared setup for resubmit/resumeStream: guard state, create placeholder, stream.
-    func prepareAndStream(options: ChatRequestOptions?) async {
+    func prepareAndStream(
+        options: ChatRequestOptions?,
+        trigger: ChatTrigger = .regenerateMessage,
+        messageId: String? = nil
+    ) async {
         guard status == .ready || status == .error else { return }
         error = nil
         status = .submitted
         toolIterationCount = 0
+        clearAbortedState()
         let assistantId = UUID().uuidString
         messages.append(UIMessage(id: assistantId, role: .assistant, parts: []))
-        await streamAssistant(assistantId: assistantId, options: options, toolIteration: 0)
+        await streamAssistant(
+            assistantId: assistantId, options: options, toolIteration: 0,
+            trigger: trigger, messageId: messageId
+        )
     }
 }

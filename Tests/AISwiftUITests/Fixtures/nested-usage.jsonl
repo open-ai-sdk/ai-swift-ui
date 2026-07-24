@@ -1,0 +1,7 @@
+data: {"type":"start","messageId":"msg-usage"}
+data: {"type":"start-step"}
+data: {"type":"text-start","id":"t1"}
+data: {"type":"text-delta","id":"t1","delta":"Done."}
+data: {"type":"text-end","id":"t1"}
+data: {"type":"finish-step"}
+data: {"type":"finish","finishReason":"stop","messageMetadata":{"usage":{"inputTokens":100,"outputTokens":50,"totalTokens":150,"outputTokenDetails":{"reasoningTokens":20}}}}

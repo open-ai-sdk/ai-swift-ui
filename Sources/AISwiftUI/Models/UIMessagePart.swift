@@ -6,7 +6,12 @@ public enum UIMessagePart: Sendable, Equatable {
     case sourceURL(SourceURLPart)
     case sourceDocument(SourceDocumentPart)
     case file(FilePart)
-    case image(FilePart)
+    /// Reasoning artifact emitted as a file (v7 `reasoning-file`).
+    case reasoningFile(FilePart)
+    /// Boundary marker between steps (v7 `step-start`); carries no payload.
+    case stepStart
+    /// Provider-defined custom content (v7 `custom`).
+    case custom(CustomContentPart)
     case data(DataPart)
 }
 
@@ -20,8 +25,31 @@ extension UIMessagePart: Codable {
         case sourceURL = "source-url"
         case sourceDocument = "source-document"
         case file
-        case image
+        // v7 collapses the legacy `image` case into `file`. The decoder remaps an
+        // incoming `image` discriminator to `file` (see `init(rawValue:)`) so
+        // persisted v6 conversations still decode.
+        case reasoningFile = "reasoning-file"
+        case stepStart = "step-start"
+        case custom
         case data
+
+        /// Tolerant init: a legacy `"image"` discriminator decodes as `.file`.
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            switch raw {
+            case "image":
+                self = .file
+            default:
+                guard let value = PartType(rawValue: raw) else {
+                    throw DecodingError.dataCorruptedError(
+                        in: container,
+                        debugDescription: "Unknown part type: \(raw)"
+                    )
+                }
+                self = value
+            }
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -44,8 +72,12 @@ extension UIMessagePart: Codable {
             self = .sourceDocument(try SourceDocumentPart(from: decoder))
         case .file:
             self = .file(try FilePart(from: decoder))
-        case .image:
-            self = .image(try FilePart(from: decoder))
+        case .reasoningFile:
+            self = .reasoningFile(try FilePart(from: decoder))
+        case .stepStart:
+            self = .stepStart
+        case .custom:
+            self = .custom(try CustomContentPart(from: decoder))
         case .data:
             self = .data(try DataPart(from: decoder))
         }
@@ -77,9 +109,16 @@ extension UIMessagePart: Codable {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(PartType.file, forKey: .type)
             try p.encode(to: encoder)
-        case .image(let p):
+        case .reasoningFile(let p):
             var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(PartType.image, forKey: .type)
+            try container.encode(PartType.reasoningFile, forKey: .type)
+            try p.encode(to: encoder)
+        case .stepStart:
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(PartType.stepStart, forKey: .type)
+        case .custom(let p):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(PartType.custom, forKey: .type)
             try p.encode(to: encoder)
         case .data(let p):
             var container = encoder.container(keyedBy: CodingKeys.self)
